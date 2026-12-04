@@ -7,7 +7,7 @@ EDIT the path below to point to the yambo SAVE folder.
 """
 save_path='BSE_saves/YAMBO_saves'
 dipoles_path='BSE_saves/BSE_databases'
-from yambopy import *
+from yambopy import YamboLatticeDB,YamboDipolesDB,YamboElectronsDB
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -28,15 +28,16 @@ if __name__ == "__main__":
     ylat = YamboLatticeDB.from_db_file(filename=save_path+'/SAVE/ns.db1')
 
     # Read dipole matrix elements
-    ydip = YamboDipolesDB(ylat,save=dipoles_path,filename='ndb.dipoles')
+    ydip = YamboDipolesDB.from_db_file(ylat,filename=f"{dipoles_path}/ndb.dipoles")
     print(ydip)
 
     # Read electron energies
-    yel = YamboElectronsDB(ylat,save=save_path+'/SAVE')
+    yel = YamboElectronsDB.from_db_file(folder=save_path+'/SAVE')
     print(yel)
     
-    # Plot dipoles in k-space
-    dip_of_k = np.abs(ydip.dipoles[:,i_x,i_c,i_v])+np.abs(ydip.dipoles[:,i_y,i_c,i_v])
+    # Plot dipoles in k-space (modulus, summed over x,y,z)
+    dip_of_k = np.sqrt( np.sum( np.abs(ydip.dipoles[:,:,i_c,i_v])**2., axis=1) )
+    #dip_of_k = np.sqrt( np.abs(ydip.dipoles[:,i_x,i_c,i_v])**2.+np.abs(ydip.dipoles[:,i_y,i_c,i_v])**2. ) # sum over x,y plane only
     ydip.plot_dipoles(dip_of_k,s=100,plt_cbar=False,marker='H',cmap='viridis')
 
     # Get independent-particles absorption spectrum

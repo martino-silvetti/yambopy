@@ -4,6 +4,7 @@ from yambopy import *
 from yambocommandline.commands import *
 import argparse
 import sys
+import importlib.metadata
 
 class Cmd():
     """
@@ -13,11 +14,26 @@ class Cmd():
         """
         display the available commands
         """
-        print('yambopy')
+        print('yambopy v{}'.format(importlib.metadata.version('yambopy')))
         print('Available commands are:\n')
         for cmd,c in list(self._commands.items()):
             print("%15s -> %s"%(cmd, c.__doc__.split('\n')[1]))
-    
+
+    def cite(self):
+        """
+        Display the BibTeX citation string
+        """
+        version=importlib.metadata.version('yambopy')
+        print("@misc{yambopy,")
+        print("      author = {Paleari, Fulvio and Molina-Sánchez, Alejandro and Nalabothula, Muralidhar and Reho, Riccardo and Bonacci, Miki and Castelo, José M. and Cervantes-Villanueva, Jorge and Pionteck, Mike and Silvetti, Martino and Attaccalite, Claudio and Pereira Coutada Miranda, Henrique},")
+        print("      title = {Yambopy},")
+        print("      month = mar,")
+        print("      year = 2025,")
+        print("      publisher = {Zenodo},")
+        print("      version = {%s},"%version)
+        print("      doi = {10.5281/zenodo.15012962},")
+        print("      url = {https://doi.org/10.5281/zenodo.15012962},}")
+ 
     def run(self,cmds,args):
         """
         generic run command
@@ -29,7 +45,7 @@ class Cmd():
 
 class PlotExcitons(Cmd):
     """
-    Plot excitons calculation
+    Plot excitons calculation.
         
         possible arguments are:
         
@@ -59,7 +75,7 @@ class PlotExcitons(Cmd):
 
 class PlotEm1sCmd(Cmd):
     """
-    Plot em1s calculation
+    Plot em1s calculation.
 
         possible arguments are:
         
@@ -73,6 +89,7 @@ class PlotEm1sCmd(Cmd):
     def __init__(self,args):
         import matplotlib
         import matplotlib.pyplot as plt        
+        from glob import glob
 
         #check for args
         if len(args) < 1:
@@ -88,7 +105,9 @@ class PlotEm1sCmd(Cmd):
         pa('--fontsize',     help='Choose the font size of the plot', default=10, type=int)
         args = parser.parse_args(args)
         folders = args.folders
-       
+        #print(glob('bse_cutoff/*/*'))
+        #print(folders)
+        #exit() 
         #create plot
         fig = plt.figure(figsize=(6,5))
         matplotlib.rcParams.update({'font.size': args.fontsize})
@@ -102,9 +121,10 @@ class PlotEm1sCmd(Cmd):
                         if args.verbose: print("SAVE folder not found")
                     else:
                         os.system('cp %s/../SAVE/ns.db1 %s/'%(folder,folder))
-                ys = YamboStaticScreeningDB(save=folder)
-                #plot epsilon_{00} = [1/(1+vX)]_{00}
-                ys.plot(ax,marker='o',markersize=2,label=folder)
+                print(folder)
+                ys = YamboStaticScreeningDB(save=folder,em1s=folder)
+                #plot epsilon^-1_{00} = [(1+vX)]_{00}
+                ys.plot_epsm1(ax,marker='o',markersize=2,label=folder)
                 #get epsilon^{-1}_{00} = [1+vX]_{00}
                 x,vX = ys._getvxq()
                 epsilons.append([folder,x,1+vX])
@@ -115,7 +135,7 @@ class PlotEm1sCmd(Cmd):
         if args.write:
             #write a text file with the data
             f=open(args.write,'w')
-            f.write('# Real and imaginary part of \epsilon^{-1}_{00}(\omega=0,q) = [1+vX]_{00} as a funciton of |q|')
+            f.write('# Real and imaginary part of \\epsilon^{-1}_{00}(\\omega=0,q) = [1+vX]_{00} as a funciton of |q|')
             for folder,x,y in epsilons:
                 f.write('#%s\n'%folder)
                 for xi,yi in zip(x,y):
@@ -194,6 +214,8 @@ class AnalyseGWCmd(Cmd):
 
 class AnalyseBSECmd(Cmd):
     """
+    Study the convergence of BSE calculations.
+
     Using ypp, you can study the convergence of BSE calculations in 2 ways:
       Create a .png of all absorption spectra relevant to the variable you study
       Look at the eigenvalues of the first n "bright" excitons (given a threshold intensity)
@@ -244,36 +266,9 @@ class AnalyseBSECmd(Cmd):
         #all the other arguments are passed to the analyse bse function
         recipes.analyse_bse( folder, var, exc_n, exc_int, exc_degen, exc_max_E, text=text, draw=draw )
 
-class TestCmd(Cmd):
-    """
-    Run yambopy tests
-    
-        possible arguments are:
-
-        basic -> fast test where input/output is compared with reference files
-        full  -> requires yambo and quantum espresso to be installed
-    """
-    
-    def __init__(self,args):
-        #check for args
-        if len(args) < 1:
-            print((self.__doc__))
-            exit(0)
-
-        cmds = {'basic':self.basic,
-                'full':self.full}
-        self.run(cmds,args)
-
-    def basic(self,*args):
-        os.system('py.test --cov-config=.coveragerc --cov')
-        
-    def full(self,*args):
-        print(args)
-    
-
 class MergeQPCmd(Cmd):
     """
-    Merge QP databases
+    Merge QP databases.
     
         possible arguments are:
 
@@ -356,43 +351,9 @@ class AddQPCmd(Cmd):
         """
         print(self.__doc__)
 
-class GkkpCmd(Cmd):
-    """
-    Produce a SAVE folder including elph_gkkp databases
-    
-    Arguments are:
-        -nscf, --nscf_dir  -> <Optional> Path to nscf save folder
-        -elph, --elph_dir  -> Path to elph_dir folder
-        -y, --yambo_dir    -> <Optional> Path to yambo executables
-        -e, --expand       -> <Optional> Expand gkkp databases
-    """
-    def __init__(self,args):
-        #check for args
-        if len(args) < 2:
-            print((self.__doc__))
-            exit(0)
-            
-        parser = argparse.ArgumentParser(description='Generate SAVE folder including gkkp databases')
-        parser.add_argument('-nscf','--nscf_dir', type=str, default="", help='<Optional> Path to nscf save folder')
-        parser.add_argument('-elph','--elph_dir', type=str,help='<Required> Path to elph_dir folder',required=True)
-        parser.add_argument('-y','--yambo_dir', default="", type=str,help='<Optional> Path to yambo executables')
-        parser.add_argument('-e','--expand', action="store_true", help="Expand GKKP")
-        args = parser.parse_args(args)
-        
-        nscf_dir  = args.nscf_dir
-        elph_dir  = args.elph_dir
-        yambo_dir = args.yambo_dir
-        expand    = args.expand
-        
-        database = './'
-        scheduler = Scheduler.factory
-
-        #call gkkp
-        gkkp.generate_gkkp(database,nscf_dir,elph_dir,yambo_dir,expand,scheduler)
-        
 class SaveCmd(Cmd):
     """
-    Produce a SAVE folder
+    Produce a SAVE folder.
     
     Arguments are:
         -nscf, --nscf_dir  -> Path to nscf save folder
@@ -530,10 +491,209 @@ class GwSubspace(Cmd):
         fld_diag = args.fld_diag
         fld_offdiag = args.fld_offdiag
         gw_subspace.create_newdb(fld_diag,fld_offdiag)
+class ConvertRLtoRyCmd(Cmd):
+    """
+    Script to convert RL number in Ry energy units using ndb.gops.
+
+    Inputs:
+    1. --ndb_gops path/to/SAVE/folder [or any folder containing ndb.gops]
+    2. --value value to convert with units [e.g., 11 RL or 5 Ry]
+
+    The script will read ndb.gops and find the nearest completed G-shell, then give the
+    converted value in Ry (RL) to the one supplied in input.
+    """
+    def __init__(self,args):
+
+        #check for args
+        if len(args) < 4:
+            print((self.__doc__))
+            exit(0)
+
+        parser = argparse.ArgumentParser(description='Convert RL number in energy units (Ry)')
+        parser.add_argument('-gops','--ndb_gops', type=str, default="./SAVE", help='<Optional> Path to folder with ndb.gops (default: ./SAVE)')
+        parser.add_argument('-v','--value', type=str,help="<Required> Value to be converted along with units, e.g.: '11 RL' or '5 Ry'",nargs=2,required=True)
+        args = parser.parse_args(args)
+
+        ndb_gops = args.ndb_gops
+        value    = args.value
+
+        convert_RL_to_Ry.convert(value,ndb_gops)
+
+class ConvertLELPHCtoYAMBO(Cmd):
+    """
+    Calculate gauge-invariant electron-phonon matrix elements with LetzElPhC and convert them into Yambo format.
+    
+    - Usage:
+    
+    >> yambopy l2y -ph phinp -b b1 b2 -par nq nk [--kernel kernel] [--lelphc lelphc] [--no_lelphc_dbs] [--no_gkkp]
+    
+    - Input parameters:
+        -ph                   : path to ph.x input file, e.g. dvscf/ph.in
+        -b                    : initial and final band indices (counting from 1, both values included)
+        -par [OPT]            : MPI pools for q and k (needs mpirun)
+        --kernel [OPT]        : e-ph kernel type, default 'dfpt'
+        --lelphc [OPT]        : path to lelphc executable, default 'lelphc', code will prompt
+        --no_lelphc_dbs [OPT] : will remove LetzElPhC input and outputs
+        --no_gkkp [OPT]       : do not generate the gkkp databases for Yambo/Lumen
+
+    - Prerequisites:
+
+    * ph.x phonon calculation must be complete, e.g. the phinp folder should contain:
+        - ph.x input file
+        - pw.x (scf) save directory
+        - [prefix].dyn files
+        - _ph* directories
+    * Yambo SAVE directory must be present. We run in the directory where the SAVE is.
+    * LetzElPhC must be installed
+    * mpirun must be linked for parallel runs
+    """
+    def __init__(self,args):
+
+        #check for args
+        if len(args) < 5:
+            print((self.__doc__))
+            exit(0)
+
+        parser = argparse.ArgumentParser(description='Generate electron-phonon coupling databases via LetzElPhC')
+        parser.add_argument('-ph','--ph_inp_path', type=str, help='<Required> Path to ph.x (dvscf) input file',required=True)
+        parser.add_argument('-b','--bands',nargs=2,type=str,help="<Required> First and last band (counting from 1), e.g. 'b_i b_f'",required=True)
+        parser.add_argument('-k','--kernel', type=str, default='dfpt',help="<Optional> Electron-phonon kernel type, e.g. 'dfpt', 'bare', ... (default 'dfpt')")
+        parser.add_argument('-par','--pools',nargs=2,type=str, default=[1,1], help="<Optional> MPI tasks as 'nqpools nkpools' (default serial)")
+        parser.add_argument('-lelphc','--lelphc',type=str,default='lelphc',help="<Optional> Path to lelphc executable (default assumed in Path, otherwise prompted)")
+        parser.add_argument('-nl','--no_lelphc_dbs', action="store_true", help="Remove lelphc databases (False if not given)")
+        parser.add_argument('-ng','--no_gkkp', action="store_true", help="Do not generate gkkp dbs")
+
+        args = parser.parse_args(args)
+
+        phinp         = args.ph_inp_path
+        bands         = args.bands
+        kernel        = args.kernel
+        pools         = args.pools
+        lelphc        = args.lelphc
+        no_lelphc_dbs = args.no_lelphc_dbs
+        no_gkkp       = args.no_gkkp
+
+        # Check inputs
+        lelphc,ph_path,inp_ph,inp_lelphc,inp_name = \
+        lelph_interface.checks(phinp,lelphc,bands,kernel,pools)
+
+        # run preprocessing
+        lelph_interface.run_preprocessing(lelphc,ph_path,inp_ph)
+
+        # run el-ph calculation and rotation
+        lelph_interface.run_elph(lelphc,inp_lelphc,inp_name)
+
+        # load database and convert to yambo format
+        if not no_gkkp:
+           lelph_interface.letzelph_to_yambo()
+
+        # clean
+        lelph_interface.clean_lelphc(no_lelphc_dbs,inp_name,ph_path)
+
+class BSEKernelSizeCmd(Cmd):
+    """
+    Script to calculate the expected BSE kernel size, in GB, to be loaded by each MPI task
+
+    Size_kernel_GB = (nk*nv*nc*ncpl)**2*np*4*2)/(1024.)**3.
+
+    Usage:
+
+    >> yambopy bsesize -nk nk -nv nv -nc nc [-ndp] [-ncpl]
+
+    :: -nk,--nkpts_bz      = Number of kpoints in the full BZ
+    :: -nv,--nvalence,     = Number of valence bands included in the kernel
+    :: -nc,--nconduction   = Number of conduction bands included in the kernel
+    :: -ndp,--ndoubleprec  = Double precision [Default: False]
+    :: -ncpl,--ncoupling   = BSE kernel in coupling mode (i.e., no TDA) [Default: False ]
+
+    """
+    def __init__(self,args):
+
+        #check for args
+        if len(args) < 5:
+            print((self.__doc__))
+            exit(0)
+
+        parser = argparse.ArgumentParser(description='Calculate expected size of BSE kernel to be loaded by each MPI task (in GB)')
+        parser.add_argument('-nk',   '--nkpts_bz', type=int, help='Number of kpoints in the full BZ',required=True)
+        parser.add_argument('-nv',   '--nvalence', type=int, help='Number of valence bands included in the kernel',required=True)
+        parser.add_argument('-nc','--nconduction', type=int, help='Number of conduction bands included in the kernel',required=True)
+        parser.add_argument('-ndp', '--ndoubleprec', help='double precision',action='store_false')
+        parser.add_argument('-ncpl','--ncoupling', help='BSE kernel in coupling mode (i.e., no TDA)',action='store_false')
+
+        args = parser.parse_args(args)
+
+        nk   = args.nkpts_bz
+        nv   = args.nvalence
+        nc   = args.nconduction
+        np   = 1 if args.ndoubleprec else 2
+        ncpl = 1 if args.ncoupling else 2
+
+        get_BSE_kernel_size.get_BSE_kernel_size(nk,nv,nc,np,ncpl)
+
+class Exc_sortCmd(Cmd):
+    """
+    Script to sort excitonic states according to energies and intensities. [-h for help]
+    """
+    def __init__(self,args):
+        from yambocommandline.commands import exc_sort
+        exc_sort.run_exc_sort(args)
+
+class Exc_wf_plotCmd(Cmd):
+    """
+    Real space exciton wf for either fixed hole/electron. [-h for help]
+    """
+    def __init__(self,args):
+         from yambocommandline.commands import plot_exc_wf_real_space
+         plot_exc_wf_real_space.run_plot_exc_wf_real_space(args)
+
+
+class Exc_irrepCmd(Cmd):
+    """
+    Script to get the irreducible representation labels for excitonic states. [-h for help]
+    """
+    def __init__(self,args):
+        from yambocommandline.commands import run_exc_irreps
+        run_exc_irreps.run_exc_irrep(args)
+
+class GkkpCmd(Cmd):
+    """
+    [LEGACY] Produce a SAVE folder including elph_gkkp databases.
+    
+    Arguments are:
+        -nscf, --nscf_dir  -> <Optional> Path to nscf save folder
+        -elph, --elph_dir  -> Path to elph_dir folder
+        -y, --yambo_dir    -> <Optional> Path to yambo executables
+        -e, --expand       -> <Optional> Expand gkkp databases
+    """
+    def __init__(self,args):
+        #check for args
+        if len(args) < 2:
+            print((self.__doc__))
+            exit(0)
+            
+        parser = argparse.ArgumentParser(description='Generate SAVE folder including gkkp databases')
+        parser.add_argument('-nscf','--nscf_dir', type=str, default="", help='<Optional> Path to nscf save folder')
+        parser.add_argument('-elph','--elph_dir', type=str,help='<Required> Path to elph_dir folder',required=True)
+        parser.add_argument('-y','--yambo_dir', default="", type=str,help='<Optional> Path to yambo executables')
+        parser.add_argument('-e','--expand', action="store_true", help="Expand GKKP")
+        args = parser.parse_args(args)
+        
+        nscf_dir  = args.nscf_dir
+        elph_dir  = args.elph_dir
+        yambo_dir = args.yambo_dir
+        expand    = args.expand
+        
+        database = './'
+        scheduler = Scheduler.factory
+
+        #call gkkp
+        gkkp.generate_gkkp(database,nscf_dir,elph_dir,yambo_dir,expand,scheduler)
+        
 
 class GetPHqInputCmd(Cmd):        
     """
-    Script to update the explicit list of q-points in a ph input file (ldisp=.false., qplot=.true.).
+    [LEGACY] Script to update the explicit list of q-points in a ph input file (ldisp=.false., qplot=.true.).
 
     - Reads the output of the scf calculation and the ph input.
 
@@ -558,33 +718,6 @@ class GetPHqInputCmd(Cmd):
 
         get_phq_input.get_phq_input(pwout,phin)
 
-class ConvertRLtoRyCmd(Cmd):
-    """
-    Script to convert RL number in Ry energy units using ndb.gops.
-
-    Inputs:
-    1. -gops,--ndb_gops='path/to/folder/with/ndb.gops' [i.e., SAVE]
-    2. -v,--value='value to convert with units' [e.g., 11 RL or 5 Ry]
-
-    The script will read ndb.gops and find the nearest completed G-shell, then give the
-    converted value in Ry (RL) to the one supplied in input.
-    """
-    def __init__(self,args):
-
-        #check for args
-        if len(args) < 4:
-            print((self.__doc__))
-            exit(0)
-
-        parser = argparse.ArgumentParser(description='Convert RL number in energy units (Ry)')
-        parser.add_argument('-gops','--ndb_gops', type=str, default="./SAVE", help='<Optional> Path to folder with ndb.gops (default: ./SAVE)')
-        parser.add_argument('-v','--value', type=str,help="<Required> Value to be converted along with units, e.g.: '11 RL' or '5 Ry'",nargs=2,required=True)
-        args = parser.parse_args(args)
-
-        ndb_gops = args.ndb_gops
-        value    = args.value
-
-        convert_RL_to_Ry.convert(value,ndb_gops)
 
 class YambopyCmd(Cmd):
     """
@@ -598,13 +731,18 @@ class YambopyCmd(Cmd):
                  'addqp':        AddQPCmd,
                  'mergeqp':      MergeQPCmd,
                  'save':         SaveCmd,
-                 'gkkp':         GkkpCmd,
                  'bands':        PlotBndStrCmd,
                  'serial':       UpdtSrlNmbrCmd,
                  'gwsubspace':   GwSubspace,
-                 'phinp':        GetPHqInputCmd,
                  'convert':      ConvertRLtoRyCmd,
-                 'test':         TestCmd}
+                 'bsesize':      BSEKernelSizeCmd,
+                 'l2y':          ConvertLELPHCtoYAMBO,
+                 'exc-irrep':    Exc_irrepCmd,
+                 'exc-wf':       Exc_wf_plotCmd,
+                 'exc-sort':     Exc_sortCmd,
+                 'gkkp':         GkkpCmd,
+                 'phinp':        GetPHqInputCmd,
+                 }
 
     def __init__(self,*args):
         """
@@ -616,7 +754,12 @@ class YambopyCmd(Cmd):
         if len(args) <= 1:
             self.info()
             exit(0)
- 
+
+        #check for how to cite
+        if args[1]=='cite':
+            self.cite()
+            exit()
+
         #start call graph     
         if args[1] in self._commands:
             cmdclass = self._commands[args[1]]
@@ -629,3 +772,4 @@ class YambopyCmd(Cmd):
 #parse options
 #def run_script(): return YambopyCmd(*sys.argv)
 ycmd = YambopyCmd(*sys.argv)
+exit()

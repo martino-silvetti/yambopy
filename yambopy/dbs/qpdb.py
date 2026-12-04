@@ -1,8 +1,11 @@
-# Copyright (c) 2022. Yambopy team
-# All rights reserved.
+#
+# License-Identifier: GPL
+#
+# Copyright (C) 2024 The Yambo Team
+#
+# Authors: HPC, FP, AMS
 #
 # This file is part of the yambopy project
-# Authors: H. Miranda, A. Molina, F. Paleari
 #
 import os
 import numpy as np
@@ -12,6 +15,8 @@ from yambopy.plot.bandstructure import YambopyBandStructure, YambopyBandStructur
 from yambopy.plot.plotting import add_fig_kwargs
 from yamboparser import YamboFile
 from yambopy.lattice import car_red, red_car, rec_lat, vol_lat
+from yambopy.kpoints import get_path
+from qepy.lattice import Path
 
 class YamboQPDB():
     """
@@ -81,9 +86,9 @@ class YamboQPDB():
         """
         #start arrays
 
-        # AMS: I changed the way we define the arrays. Hope is not breaking other things
+        # If spin polarisation is present, arrays have one additional dimension
 
-        # I have shifted 
+        # shift
         ncalculatedkpoints = self.max_kpoint - self.min_kpoint + 1
         if self.spin is True:
            eigenvalues_dft = np.zeros([ncalculatedkpoints,self.nbands,2])
@@ -230,9 +235,14 @@ class YamboQPDB():
         self.plot_scissor_ax(ax,valence,verbose=verbose)
         return fig
 
-    def get_bs_path(self,lat,path,**kwargs):
-        """Get a band-structure on a path"""
-        bands_kpoints, bands_indexes, path_car = lat.get_path(path.kpoints,debug=True)
+    def get_bs_path(self,lat,path,debug=False,**kwargs):
+        """Get a band-structure on a path  
+
+            Here the path is a Path object given in rlu, since it's simpler
+            for the user.
+        """
+        
+        bands_kpoints, bands_indexes, path_car = get_path(lat.car_kpoints,lat.rlat,lat.sym_car,path,debug=debug)
 
         # set fermi energy
         # NOT EVIDENT IN SPIN-POLARIZED SYSTEM
@@ -244,19 +254,19 @@ class YamboQPDB():
         #print(self.eigenvalues_dft[:,0:(self.top_valence_band-7+2),1])
         #exit()
 
-        red_bands_kpoints = car_red(bands_kpoints,lat.rlat)
+        #red_bands_kpoints = car_red(bands_kpoints,lat.rlat)
         if self.spin == True:
            print('Spin polarized bands')
-           ks_bandstructure_up = YambopyBandStructure(self.eigenvalues_dft[bands_indexes,:,0],red_bands_kpoints,kpath=path,**kwargs)
-           ks_bandstructure_dw = YambopyBandStructure(self.eigenvalues_dft[bands_indexes,:,1],red_bands_kpoints,kpath=path,**kwargs)
-           qp_bandstructure_up = YambopyBandStructure(self.eigenvalues_qp[bands_indexes,:,0], red_bands_kpoints,kpath=path,**kwargs)
-           qp_bandstructure_dw = YambopyBandStructure(self.eigenvalues_qp[bands_indexes,:,1], red_bands_kpoints,kpath=path,**kwargs)
+           ks_bandstructure_up = YambopyBandStructure(self.eigenvalues_dft[bands_indexes,:,0],bands_kpoints,kpath=path_car,**kwargs)
+           ks_bandstructure_dw = YambopyBandStructure(self.eigenvalues_dft[bands_indexes,:,1],bands_kpoints,kpath=path_car,**kwargs)
+           qp_bandstructure_up = YambopyBandStructure(self.eigenvalues_qp[bands_indexes,:,0], bands_kpoints,kpath=path_car,**kwargs)
+           qp_bandstructure_dw = YambopyBandStructure(self.eigenvalues_qp[bands_indexes,:,1], bands_kpoints,kpath=path_car,**kwargs)
 
            return ks_bandstructure_up, ks_bandstructure_dw, qp_bandstructure_up, qp_bandstructure_dw
         else:
            print('no polarized bands')
-           ks_bandstructure = YambopyBandStructure(self.eigenvalues_dft[bands_indexes],red_bands_kpoints,kpath=path,**kwargs)
-           qp_bandstructure = YambopyBandStructure(self.eigenvalues_qp[bands_indexes] ,red_bands_kpoints,kpath=path,**kwargs)
+           ks_bandstructure = YambopyBandStructure(self.eigenvalues_dft[bands_indexes],bands_kpoints,kpath=path_car,**kwargs)
+           qp_bandstructure = YambopyBandStructure(self.eigenvalues_qp[bands_indexes] ,bands_kpoints,kpath=path_car,**kwargs)
 
            return ks_bandstructure, qp_bandstructure
         
@@ -273,34 +283,40 @@ class YamboQPDB():
 
     def interpolate(self,lattice,path,what='QP+KS',lpratio=5,valence=None,verbose=1,**kwargs):
         """
-        Interpolate the QP corrections on a k-point path, requires the lattice structure
+        Interpolate the QP bandstrcture on a k-point path, requires the lattice structure with Expand=False
         """
         from yambopy.tools.skw import SkwInterpolator
-
-        if verbose:
-            print("This interpolation is provided by the SKW interpolator implemented in Abipy")
 
         cell = (lattice.lat, lattice.red_atomic_positions, lattice.atomic_numbers)
         nelect = 0
         fermie = kwargs.pop('fermie',0)
 
-        #consistency check with lattice from YamboSaveDB
-        if len(lattice.kpts_iku)!=len(self.kpoints_iku):
-            print(len(lattice.kpts_iku),len(self.kpoints_iku))
+        #consistency check with lattice points
+        if len(lattice.iku_kpoints)!=len(self.kpoints_iku):
+            print(len(lattice.iku_kpoints),len(self.kpoints_iku))
             raise ValueError("The QP database is not consistent with the lattice")
 
-        if not np.isclose(lattice.kpts_iku,self.kpoints_iku).all():
-            print(lattice.kpts_iku)
+        if not np.isclose(lattice.iku_kpoints,self.kpoints_iku).all():
+            print(lattice.iku_kpoints)
             print(self.kpoints_iku)
             raise ValueError("The QP database is not consistent with the lattice")
 
         #interpolate the dft eigenvalues
         kpoints = lattice.red_kpoints
         sym_rec  = lattice.sym_rec
-        symrel = [sym for sym,trev in zip(lattice.sym_rec_red,lattice.time_rev_list) if trev==False ]
-        time_rev = True
+        if not lattice.mag_syms:
+            symrel = [sym for sym,trev in zip(lattice.sym_rec_red,lattice.time_rev_list) if trev==False ]
+            trev_for_interp = lattice.time_rev
+        # Handle special case of mag_sys + trev (e.g. SOC + ferromagnet, etc)
+        elif lattice.time_rev:
+            symrel = lattice.sym_rec_red
+            trev_for_interp=False
         
-        kpoints_path = path.get_klist()[:,:3]
+        band_kpoints_rlu = path.get_klist()[:,:3]
+
+        # Obtain quantities in cc needed for plot (since interpolation wants rlu)
+        _, _, path_car = get_path(lattice.car_kpoints,lattice.rlat,lattice.sym_car,path)
+        band_kpoints = red_car(band_kpoints_rlu,lattice.rlat)
 
         #interpolate KS
         ks_ebands, qp_ebands = None, None
@@ -309,24 +325,24 @@ class YamboQPDB():
               print('Spin-polarized bands DFT')
               eigens_up = self.eigenvalues_dft[np.newaxis,:,:,0]
               eigens_dw = self.eigenvalues_dft[np.newaxis,:,:,1]
-              skw_up = SkwInterpolator(lpratio,kpoints,eigens_up,fermie,nelect,cell,symrel,time_rev,verbose=verbose)
-              skw_dw = SkwInterpolator(lpratio,kpoints,eigens_dw,fermie,nelect,cell,symrel,time_rev,verbose=verbose)
-              dft_eigens_up_kpath = skw_up.interp_kpts(kpoints_path).eigens[0]
-              dft_eigens_dw_kpath = skw_dw.interp_kpts(kpoints_path).eigens[0]
+              skw_up = SkwInterpolator(lpratio,kpoints,eigens_up,fermie,nelect,cell,symrel,trev_for_interp,verbose=verbose)
+              skw_dw = SkwInterpolator(lpratio,kpoints,eigens_dw,fermie,nelect,cell,symrel,trev_for_interp,verbose=verbose)
+              dft_eigens_up_kpath = skw_up.interp_kpts(band_kpoints_rlu).eigens[0]
+              dft_eigens_dw_kpath = skw_dw.interp_kpts(band_kpoints_rlu).eigens[0]
 
               #if valence: kwargs['fermie'] = np.max(dft_eigens_kpath[:,:valence])
               # tricky 
-              ks_ebands_up = YambopyBandStructure(dft_eigens_up_kpath,kpoints_path,kpath=path,**kwargs)
-              ks_ebands_dw = YambopyBandStructure(dft_eigens_dw_kpath,kpoints_path,kpath=path,**kwargs)
+              ks_ebands_up = YambopyBandStructure(dft_eigens_up_kpath,band_kpoints,kpath=path_car,**kwargs)
+              ks_ebands_dw = YambopyBandStructure(dft_eigens_dw_kpath,band_kpoints,kpath=path_car,**kwargs)
 
            else:
               print('No spin-polarized bands DFT')
               eigens  = self.eigenvalues_dft[np.newaxis,:]
-              skw = SkwInterpolator(lpratio,kpoints,eigens,fermie,nelect,cell,symrel,time_rev,verbose=verbose)
+              skw = SkwInterpolator(lpratio,kpoints,eigens,fermie,nelect,cell,symrel,trev_for_interp,verbose=verbose)
               #kpoints_path = path.get_klist()[:,:3]
-              dft_eigens_kpath = skw.interp_kpts(kpoints_path).eigens[0]
+              dft_eigens_kpath = skw.interp_kpts(band_kpoints_rlu).eigens[0]
               if valence: kwargs['fermie'] = np.max(dft_eigens_kpath[:,:valence])
-              ks_ebands = YambopyBandStructure(dft_eigens_kpath,kpoints_path,kpath=path,**kwargs)
+              ks_ebands = YambopyBandStructure(dft_eigens_kpath,band_kpoints,kpath=path_car,**kwargs)
 
         #interpolate QP
         if 'QP' in what:
@@ -341,15 +357,15 @@ class YamboQPDB():
                    eigens_up[0,ik,:], eigens_dw[0,ik,:] = sorted(aux_up[0,ik,:]), sorted(aux_dw[0,ik,:])
                #end sorting
 
-               skw_up = SkwInterpolator(lpratio,kpoints,eigens_up,fermie,nelect,cell,symrel,time_rev,verbose=verbose)
-               skw_dw = SkwInterpolator(lpratio,kpoints,eigens_dw,fermie,nelect,cell,symrel,time_rev,verbose=verbose)
+               skw_up = SkwInterpolator(lpratio,kpoints,eigens_up,fermie,nelect,cell,symrel,trev_for_interp,verbose=verbose)
+               skw_dw = SkwInterpolator(lpratio,kpoints,eigens_dw,fermie,nelect,cell,symrel,trev_for_interp,verbose=verbose)
                #kpoints_path = path.get_klist()[:,:3]
-               qp_eigens_up_kpath = skw_up.interp_kpts(kpoints_path).eigens[0]
-               qp_eigens_dw_kpath = skw_dw.interp_kpts(kpoints_path).eigens[0]
+               qp_eigens_up_kpath = skw_up.interp_kpts(band_kpoints_rlu).eigens[0]
+               qp_eigens_dw_kpath = skw_dw.interp_kpts(band_kpoints_rlu).eigens[0]
                #if valence: kwargs['fermie'] = np.max(dft_eigens_kpath[:,:valence])
                # tricky 
-               qp_ebands_up = YambopyBandStructure(qp_eigens_up_kpath,kpoints_path,kpath=path,**kwargs)
-               qp_ebands_dw = YambopyBandStructure(qp_eigens_dw_kpath,kpoints_path,kpath=path,**kwargs)
+               qp_ebands_up = YambopyBandStructure(qp_eigens_up_kpath,band_kpoints,kpath=path_car,**kwargs)
+               qp_ebands_dw = YambopyBandStructure(qp_eigens_dw_kpath,band_kpoints,kpath=path_car,**kwargs)
 
             else:
                print('No spin-polarized bands DFT')
@@ -359,20 +375,20 @@ class YamboQPDB():
                for ik in range(self.nkpoints):
                    eigens[0,ik,:] = sorted(aux[0,ik,:])
                #end sorting
-               skw = SkwInterpolator(lpratio,kpoints,eigens,fermie,nelect,cell,symrel,time_rev,verbose=verbose)
+               skw = SkwInterpolator(lpratio,kpoints,eigens,fermie,nelect,cell,symrel,trev_for_interp,verbose=verbose)
                #kpoints_path = path.get_klist()[:,:3]
-               qp_eigens_kpath = skw.interp_kpts(kpoints_path).eigens[0]
+               qp_eigens_kpath = skw.interp_kpts(band_kpoints_rlu).eigens[0]
                if valence: kwargs['fermie'] = np.max(qp_eigens_kpath[:,:valence])
 
-               qp_ebands = YambopyBandStructure(qp_eigens_kpath,kpoints_path,kpath=path,**kwargs)
+               qp_ebands = YambopyBandStructure(qp_eigens_kpath,band_kpoints,kpath=path_car,**kwargs)
                #qp_ebands = YambopyBandStructure(qp_eigens_kpath,kpoints_path,kpath=path,weights=qp_z_kpath,size=0.1,**kwargs)
 
             qp_z_kpath = None
             if 'Z' in what:
                 eigens = self.z[np.newaxis,:]
-                skw = SkwInterpolator(lpratio,kpoints,eigens,fermie,nelect,cell,symrel,time_rev,verbose=verbose)
+                skw = SkwInterpolator(lpratio,kpoints,eigens,fermie,nelect,cell,symrel,trev_for_interp,verbose=verbose)
                 #kpoints_path = path.get_klist()[:,:3]
-                qp_z_kpath = skw.interp_kpts(kpoints_path).eigens[0]
+                qp_z_kpath = skw.interp_kpts(band_kpoints_rlu).eigens[0]
                 
 
         if self.spin == True:
@@ -380,15 +396,75 @@ class YamboQPDB():
         else: 
            return ks_ebands, qp_ebands
 
-    def expand_eigenvalues(self,lattice):
+    def interpolate_QP_corrections(self,yel_coarse,yel_dense,lpratio=20,verbose=1,**kwargs):
+        """
+        Interpolate QP corrections on a dense KS bandstructure.
+
+        Input:
+        * yel_coarse:   YamboElectronsDB corresponding to the YamboQPDB kgrid
+        * yel_dense:    YamboElectronsDB of the dense bandstructrure
+
+        Output
+        * dense_ks_bands:   KS band structure, YambopyBandStructure object
+        * dense_qp_bands:   QP band structure, YambopyBandStructure object
+
+        """
+
+        from yambopy.tools.skw import SkwInterpolator
+
+        #consistency check with electrons k-points
+        if len(yel_coarse.red_kpoints)!=self.nkpoints:
+            print(len(yel_coarse.red_kpoints),self.nkpoints)
+            raise ValueError("The QP database is not consistent with the coarse electron database")
+
+        #consistency check with electronic bands
+        if yel_dense.nbands<self.nbands:
+            print(yel_dense.nbands,self.nbands)
+            raise ValueError("The QP database has more bands than the electron dense bandstructure")
+
+        nelect = 0
+        fermie = kwargs.pop('fermie',0)
+
+        kpts_coarse = yel_coarse.red_kpoints
+        eigv_coarse = np.array(yel_coarse.eigenvalues_ibz)
+        cell = (yel_coarse.lat, yel_coarse.red_atomic_positions, yel_coarse.atomic_numbers)
+        sym_rec  = yel_coarse.sym_rec
+        symrel = [sym for sym,trev in zip(yel_coarse.sym_rec_red,yel_coarse.time_rev_list) if trev==False ]
+        time_rev = True
+
+        qp_coarse = self.eigenvalues_qp
+        Nkpts_coarse,Nbands_coarse = qp_coarse.shape
+        ks_coarse = eigv_coarse[0][:, :Nbands_coarse]
+
+        corrections_coarse = qp_coarse-ks_coarse
+        corrections_coarse = corrections_coarse.reshape(1,Nkpts_coarse,Nbands_coarse)
+        skw = SkwInterpolator(lpratio,kpts_coarse,corrections_coarse,fermie,nelect,cell,symrel,time_rev,verbose=verbose)
+
+        kpts_dense = yel_dense.red_kpoints
+        ks_dense = np.squeeze(np.array(yel_dense.eigenvalues_ibz))[:,:Nbands_coarse]
+        corrections_dense = skw.interp_kpts(kpts_dense).eigens[0]
+        qp_dense = corrections_dense + ks_dense
+
+        dense_qp_bands = YambopyBandStructure(qp_dense,kpts_dense)
+        dense_ks_bands = YambopyBandStructure(ks_dense,kpts_dense)
+
+        return dense_ks_bands,dense_qp_bands
+
+
+    def expand_eigenvalues(self,lattice,data=None):
         """ Expand QP values in full BZ
             - Input: YamboLatticeDB object with expanded kpts
+            - Input: data as eigenvalues to expand with correct dimensions. If None, expand QP eigenvalues
         """
         nkbz   = lattice.nkpoints
         bz2ibz = lattice.kpoints_indexes
 
-        eigenvalues_qp_expanded = np.zeros((nkbz,self.nbands))
-        for ikbz in range(nkbz): eigenvalues_qp_expanded[ikbz,:] = self.eigenvalues_qp[bz2ibz[ikbz],:] 
+        if data is None: data = self.eigenvalues_qp
+
+        if self.spin: eigenvalues_qp_expanded = np.zeros((nkbz,self.nbands,2))
+        else:         eigenvalues_qp_expanded = np.zeros((nkbz,self.nbands))
+
+        for ikbz in range(nkbz): eigenvalues_qp_expanded[ikbz,:] = data[bz2ibz[ikbz],:] 
         return eigenvalues_qp_expanded
 
 
@@ -432,10 +508,11 @@ class YamboQPDB():
     def __str__(self):
         lines = []; app = lines.append
         app(marquee(self.__class__.__name__))
-        app("nqps:     %d"%self.nqps)
-        app("nkpoints: %d"%self.nkpoints)
-        app("nbands:   %d"%self.nbands)
-        app("min_band: %d"%self.min_band)
-        app("max_band: %d"%self.max_band)
+        app( "nqps:     %d"%self.nqps)
+        app( "nkpoints: %d"%self.nkpoints)
+        app( "nbands:   %d"%self.nbands)
+        app( "min_band: %d"%self.min_band)
+        app( "max_band: %d"%self.max_band)
+        if self.spin: app("Spin-polarized system.")
         return "\n".join(lines)
 

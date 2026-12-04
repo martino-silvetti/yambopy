@@ -1,5 +1,9 @@
-# Copyright (c) 2018, Fulvio Paleari, Alejandro Molina-Sánchez, Henrique Miranda
-# All rights reserved.
+#
+# License-Identifier: GPL
+#
+# Copyright (C) 2024 The Yambo Team
+#
+# Authors: FP
 #
 # This file is part of the yambopy project
 #
@@ -38,7 +42,7 @@ class YamboElectronPhononDB():
       :: yph.gkkp_mixed      #Coupling (mixed bare-dressed)
    
     Formats:
-    - modes[ix][iat][il]
+    - modes[il][iat][ix]
     - gkkp[iq][ik][il][ib1][ib2]
 
     Plots provided:
@@ -93,9 +97,13 @@ class YamboElectronPhononDB():
             self.b_in, self.b_out = [b_1-1,b_2-1]
             self.nbands = b_2-b_1+1
         self.natoms = int(self.nmodes/3)
-        # read IBZ k-points
-        self.ibz_kpoints_elph = database.variables['HEAD_KPT'][:].T
-        self.ibz_car_kpoints = np.array([ k/self.alat for k in self.ibz_kpoints_elph ])
+
+        try: #check if IBZ K-point list is provided
+            self.ibz_kpoints_elph = database.variables['HEAD_KPT'][:].T
+            self.ibz_car_kpoints = np.array([ k/self.alat for k in self.ibz_kpoints_elph ])
+        except KeyError: 
+            pass
+
         try: # Check if full K-point list is provided (upon expansion), otherwise use the one from ns.db1
             self.kpoints_elph = database.variables['PH_K'][:].T
             self.car_kpoints = np.array([ k/self.alat for k in self.kpoints_elph ])

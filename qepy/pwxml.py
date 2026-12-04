@@ -80,7 +80,7 @@ class PwXML():
         self.atoms = []
         for i in range(1,self.natoms+1):
             atom_xml = self.datafile_xml.findall("IONS/ATOM.%d"%i)[0]
-            #read postions
+            #read positions
             pos_string = atom_xml.get('tau').strip().split()
             pos = [float(x) for x in pos_string]
             #read type  
@@ -247,11 +247,16 @@ class PwXML():
             kpoint = [float(x) for x in kstates[i].findall('k_point')[0].text.strip().split()]
             self.kpoints.append( kpoint )
 
-        #get fermi (it depends on the occupations)
+        #get fermi (it depends on the occupations and spin pol)
         if self.occ_type == 'fixed':
            self.fermi = float(self.datafile_xml.find("output/band_structure/highestOccupiedLevel").text)*HatoeV
         else:
-           self.fermi = float(self.datafile_xml.find("output/band_structure/fermi_energy").text)*HatoeV
+            try: 
+                self.fermi = float(self.datafile_xml.find("output/band_structure/fermi_energy").text)*HatoeV
+            except AttributeError: 
+                fermis = self.datafile_xml.find("output/band_structure/two_fermi_energies").text.split()
+                self.fermis = [float(fermis[0])*HatoeV,float(fermis[1])*HatoeV]
+                self.fermi = self.fermis[1] # set to spin minority energy
 
         #get eigenvalues
         self.eigen1 = []
@@ -277,7 +282,7 @@ class PwXML():
         return self.atypes
 
     def get_lattice_dict(self):
-        return dict(ibrav=0,cell_parameters=self.cell)
+        return dict(ibrav=self.ibrav,cell_parameters=self.cell)
 
     def get_structure_dict(self):
         """
@@ -381,8 +386,6 @@ class PwXML():
 
         if spin_proj == True:
            self.spin_projection(spin_dir=3,folder=spin_folder,prefix='bands')
-           print(self.spin_3)
-        exit()
 
         if path_kpoints:
             if isinstance(path_kpoints,Path):
@@ -413,6 +416,7 @@ class PwXML():
         for ib in range(self.nbands):
             x = kpoints_dists
             y = eigen1[:,ib] - self.fermi
+
             color_spin = self.spin_proj[:,ib] + 0.5 # I renormalize 0 => down; 1 => up
             ax.scatter(x,y,s=100,c=color_spin,cmap=color_map,vmin=0.0,vmax=1.0,edgecolors='none')
        

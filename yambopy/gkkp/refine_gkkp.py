@@ -1,4 +1,11 @@
 from yambopy import *
+import numpy as np
+import matplotlib.pyplot as plt
+from netCDF4 import Dataset
+import os
+from yambopy.plot.plotting import BZ_Wigner_Seitz
+from yambopy.kpoints import expand_kpoints
+from yambopy.units import ha2ev, ev2cm1
 
 def phonon_overlap(mode1,mode2):
     """
@@ -21,7 +28,7 @@ def phonon_overlap(mode1,mode2):
 
     The overlap matrix is:
 
-    M_nm(q1,q2) = \sum_ka e_ka,n (q1) e^*_ka,m (q2)
+    M_nm(q1,q2) = \\sum_ka e_ka,n (q1) e^*_ka,m (q2)
     """
     
     # Overlap matrix
@@ -92,6 +99,13 @@ class YamboRefineElphDB():
         self.car_qpoints = np.array([ q/self.alat for q in self.qpoints ])
         #read dimensions of electron phonon parameters
         self.nmodes, self.nqpoints, self.nkpoints, self.nbands = database.variables['PARS'][:4].astype(int)
+        self.nmodes, self.nqpoints, self.nkpoints, b_1, b_2 = database.variables['PARS'][:5].astype(int)
+        if b_1>b_2: # Old database (no GkkpBands in PARS)
+            self.nbands = b_1
+            self.b_in, self.b_out = [0,self.nbands-1]
+        else: # New database (PARS with GkkpBands)
+            self.b_in, self.b_out = [b_1-1,b_2-1]
+            self.nbands = b_2-b_1+1
         self.natoms = int(self.nmodes/3)
         try: # Check if K-point list is provided (upon expansion)
             self.kpoints_elph = database.variables['PH_K'][:].T
@@ -110,12 +124,11 @@ class YamboRefineElphDB():
 
         #Check presence of matdyn output
         if not os.path.isfile(self.matdyn): raise FileNotFoundError("Matdyn 'prefix.freq' file not found")
-
         # Now the checks are done, we can continue
         # Frequencies part 
         self.read_frequencies_yambo()
         self.read_matdyn()
-        self.expand_kpoints(mode='yambo')
+        self.expand_kpoints()
         self.expand_frequencies()
         # LO mode part
         if LO_ind is not None:
@@ -186,71 +199,21 @@ class YamboRefineElphDB():
         self.freqs_matdyn = np.array(freqs_matdyn)*invcm2eV
         if np.any(self.freqs_matdyn<0.): print("[WARNING] NEGATIVE frequencies found in the matdyn file!")
 
-    def expand_kpoints(self,atol=1e-6,verbose=1,mode='yambopy'):
+    def expand_kpoints(self,atol=1e-6,verbose=1):
         """
         Expand matdyn qpoints
-
-        mode = 'yambopy': uses symmetries as read from DB. In general, this 
-                          q-expansion will not follow the same ordering of Yambo.
-                          
-                          k_i = S_i k 
-                          
-        mode = 'yambo': uses transposes of the symmetries. This coincides with the
-                        Yambo expansion
-                        
-                          k_i = (S_i)^T k
         """
-        #check if the kpoints were already exapnded
-        kpoints_indexes  = []
-        kpoints_full     = []
-        symmetry_indexes = []
 
-        #kpoints in the full brillouin zone organized per index
-        kpoints_full_i = {}
-        
-        if mode=='yambopy': sym_car_to_apply = self.sym_car
-        if mode=='yambo'  : 
-            sym_car_to_apply = np.copy(self.sym_car)
-            sym_car_to_apply = np.transpose(self.sym_car, (0, 2, 1))
-            #for ns in range(len(self.sym_car)): sym_car_to_apply[ns] = self.sym_car[ns].T
-        
-        #expand using symmetries
-        for nk,k in enumerate(self.qpts_matdyn):
+        weights, kpoints_indexes, symmetry_indexes, kpoints_full = expand_kpoints(self.qpts_matdyn,self.sym_car,self.rlat,atol=atol)
 
-            #if the index in not in the dicitonary add a list
-            if nk not in kpoints_full_i:
-                kpoints_full_i[nk] = []
-
-            for ns,sym in enumerate(sym_car_to_apply):
-
-                new_k = np.dot(sym,k)
-
-                #check if the point is inside the bounds
-                k_red = car_red([new_k],self.rlat)[0]
-                k_bz = (k_red+atol)%1
-
-                #if the vector is not in the list of this index add it
-                if not vec_in_list(k_bz,kpoints_full_i[nk]):
-                    kpoints_full_i[nk].append(k_bz)
-                    kpoints_full.append(new_k)
-                    kpoints_indexes.append(nk)
-                    symmetry_indexes.append(ns)
-                    continue
-
-        #calculate the weights of each of the kpoints in the irreducible brillouin zone
-        nkpoints_full = len(kpoints_full)
-        weights = np.zeros([nkpoints_full])
-        for nk in kpoints_full_i:
-            weights[nk] = float(len(kpoints_full_i[nk]))/nkpoints_full
-
-        if verbose: print("%d kpoints expanded to %d"%(len(self.qpts_matdyn),len(kpoints_full)))
+        if verbose: print("%d kpoints expanded to %d"%(len(self.car_kpoints),len(kpoints_full)))
 
         #set the variables
-        self.weights_ibz        = np.array(weights)
-        self.qpoints_indices    = np.array(kpoints_indexes)
-        self.symmetry_indices   = np.array(symmetry_indexes)
+        self.weights_ibz        = weights
+        self.qpoints_indices    = kpoints_indexes
+        self.symmetry_indices   = symmetry_indexes
         self.iku_matdyn_qpoints = np.array([k*self.alat for k in kpoints_full])
-        self.car_matdyn_qpoints = np.array(kpoints_full)
+        self.car_matdyn_qpoints = kpoints_full
 
     def expand_frequencies(self):
         self.matdyn_ph_energies = np.zeros([self.nqpoints,self.nmodes])
@@ -324,12 +287,12 @@ class YamboRefineElphDB():
         """
         # q=0 modes
         eig0 = self.read_eigenvectors(0,mode=mode)
-        print(eig0.shape) 
         # NN modes
         self.modes_NN = []
-        for iq in self.qpoints_indices[self.q_NN]:
+        for iq_bz in self.q_NN:
+            iq_ibz = self.qpoints_indices[iq_bz]
             # (i) Read all the modes at iq_NN (in the IBZ)
-            eigq = self.read_eigenvectors(iq,mode=mode)
+            eigq = self.read_eigenvectors(iq_ibz,mode=mode)
             # (ii) Get the overlap of all the modes with those at q=0
             Overlap_matrix = phonon_overlap(eig0,eigq)
             # (iii) Find the mode with highest overlap with LO mode
@@ -342,14 +305,13 @@ class YamboRefineElphDB():
                     best_mode = im
             # (iv) Obtain mode index of NN of LO modes
             self.modes_NN.append(best_mode)
-
             if verbose:
                 if best_mode==self.LO:
                     print("==== No crossings detected ===")
-                    print("Phonon mode #%d at q 0 remains phonon mode #%d at q #%d"%(self.LO,best_mode,iq))
+                    print("Phonon mode #%d at q 0 remains phonon mode #%d at q_ibz #%d / q_bz #%d"%(self.LO,best_mode,iq_ibz,iq_bz))
                 else:
                     print("==== Crossings detected ===")
-                    print("Phonon mode #%d at q 0 becomes phonon mode #%d at q #%d"%(self.LO,best_mode,iq))
+                    print("Phonon mode #%d at q 0 becomes phonon mode #%d at q_ibz #%d / q_bz $%d"%(self.LO,best_mode,iq_ibz,iq_bz))
 
     def get_LO_modes(self):
         """ Obtain values for LO modes
@@ -425,7 +387,7 @@ class YamboRefineElphDB():
         if mode=='matdyn': points = self.car_matdyn_qpoints
         fig = plt.figure(figsize=(9,9))
         ax = plt.gca()
-        ax.add_patch(BZ_hexagon(self.rlat,color='black',linewidth=1.))
+        ax.add_patch(BZ_Wigner_Seitz(self.rlat,color='black',linewidth=1.))
         ax.set_aspect('equal')
         ax.set_title(title)
         ax.scatter(points[:,0],points[:,1],marker='H',s=80,color='teal',linewidth=0.5,edgecolors='black',label='expanded')

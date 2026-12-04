@@ -1,24 +1,28 @@
-# Copyright (c) 2018, Henrique Miranda
-# All rights reserved.
+#
+# License-Identifier: GPL
+#
+# Copyright (C) 2024 The Yambo Team
+#
+# Authors: HPC, FP
 #
 # This file is part of the yambopy project
 #
 import os
 import numpy as np
-from itertools import product
 from netCDF4 import Dataset
 from yambopy.tools.jsonencoder import JsonDumper, JsonLoader
-from yambopy.lattice import vol_lat, rec_lat, car_red, red_car, vec_in_list, isbetween
-from yambopy.units import atomic_mass
+from yambopy.lattice import vol_lat, rec_lat, car_red
+from yambopy.kpoints import expand_kpoints,make_kpositive
 from yambopy.tools.string import marquee
-from qepy.lattice import Path
 
 class YamboLatticeDB(object):
     """
     Class to read the lattice information from the netcdf file
     """
     def __init__(self,lat=None,alat=None,sym_car=None,iku_kpoints=None,
-                      car_atomic_positions=None,atomic_numbers=None,time_rev=None):
+                      car_atomic_positions=None,atomic_numbers=None,
+                      time_rev=None,nelectrons=None,spinor_components=None,
+                      mag_syms=None):
         self.lat                  = np.array(lat)
         self.alat                 = np.array(alat)
         self.sym_car              = np.array(sym_car)
@@ -26,14 +30,17 @@ class YamboLatticeDB(object):
         self.car_atomic_positions = np.array(car_atomic_positions)
         self.atomic_numbers       = np.array(atomic_numbers)
         self.time_rev             = time_rev
+        self.spinor_components    = spinor_components
+        self.nelectrons           = nelectrons
+        self.mag_syms             = mag_syms
         self.ibz_nkpoints         = len(iku_kpoints)
 
     @classmethod
-    def from_db(cls,filename='ns.db1',Expand=True,expand_mode=1,atol=1e-6):
-        return cls.from_db_file(filename,Expand,expand_mode,atol)
+    def from_db(cls,filename='ns.db1',Expand=True,atol=1e-6):
+        return cls.from_db_file(filename,Expand,atol)
     
     @classmethod
-    def from_db_file(cls,filename='ns.db1',Expand=True,expand_mode=1,atol=1e-6):
+    def from_db_file(cls,filename='ns.db1',Expand=True,atol=1e-6):
         """ Initialize YamboLattice from a local dbfile """
 
         if not os.path.isfile(filename):
@@ -42,10 +49,20 @@ class YamboLatticeDB(object):
         with Dataset(filename) as database:
 
             dimensions = database.variables['DIMENSIONS'][:]
+            time_rev   = dimensions[9].astype(int)
+            spinor_components = dimensions[11].astype(int)
+            nelectrons = dimensions[14].astype(int)
+            mag_syms   = database.variables['mag_syms'][:].astype(int)[0]
 
             natoms_a = database.variables['N_ATOMS'][:].astype(int).T
             tmp_an = database.variables['atomic_numbers'][:].astype(int)
             tmp_apos = database.variables['ATOM_POS'][:,:]
+            # Prevent case where n. of atomic species > n. of species in ATOM_POS
+            i_at_unused_types = [i_at for i_at, at_type_n in enumerate(natoms_a) if at_type_n == 0]
+            if len(i_at_unused_types)>0:
+                print('[WARNING] Found unused atomic type(s): ',i_at_unused_types)
+                natoms_a = [at_type_n for at_type_n in natoms_a if at_type_n!=0]
+                tmp_an = [tmp_an[i] for i in range(len(tmp_an)) if tmp_an[i] not in i_at_unused_types ]
 
             flatten = lambda l: [item for sublist in l for item in sublist]
             atomic_numbers = flatten([[tmp_an[n]]*na for n,na in enumerate(natoms_a)])
@@ -53,14 +70,17 @@ class YamboLatticeDB(object):
 
             args = dict( atomic_numbers       = atomic_numbers,
                          car_atomic_positions = atomic_positions,
-                         sym_car              = database.variables['SYMMETRY'][:],
+                         sym_car              = np.transpose( database.variables['SYMMETRY'][:], (0,2,1) ), # transpose leaving first axis as symm index
                          iku_kpoints          = database.variables['K-POINTS'][:].T,
                          lat                  = database.variables['LATTICE_VECTORS'][:].T,
                          alat                 = database.variables['LATTICE_PARAMETER'][:].T,
-                         time_rev             = dimensions[9] )
+                         time_rev             = time_rev,
+                         spinor_components    = spinor_components,
+                         nelectrons           = nelectrons,
+                         mag_syms             = mag_syms)
 
         y = cls(**args)
-        if Expand: y.expand_kpoints(expand_mode,atol=atol)
+        if Expand: y.expand_kpoints(atol=atol,verbose=0)
         return y
  
     @classmethod    
@@ -153,6 +173,46 @@ class YamboLatticeDB(object):
         if not hasattr(self,"_red_kpoints"):
             self._red_kpoints = car_red(self.car_kpoints,self.rlat)
         return self._red_kpoints
+
+    @property
+    def k_grid(self,atol=1.e-6):
+        """Return the k-points grid dimensions """
+        if hasattr(self,"_kgrid"):
+            return self._kgrid
+        if not hasattr(self,"_red_kpoints"):
+            self._red_kpoints = car_red(self.car_kpoints,self.rlat)
+        self._kgrid =np.zeros(3,dtype=int)
+        self._small_q=np.full(3,1e4,dtype=float)
+        for idx in range(3): 
+            for kpt in self._red_kpoints:
+                val = abs(kpt[idx])
+                if atol < val < self._small_q[idx]:
+                    self._small_q[idx]=val
+        self._red_kpoints=make_kpositive(self._red_kpoints)
+        for idx in range(3): 
+            for kpt in self._red_kpoints:
+                n_grid = np.rint(kpt[idx]/self._small_q[idx])+1
+                if self._kgrid[idx]< n_grid:
+                    self._kgrid[idx]=n_grid
+        return self._kgrid
+
+    def get_ibz_kpoints(self,units='iku'):
+        if hasattr(self,"ibz_kpoints"):
+            kpts=self.ibz_kpoints
+        else:
+            kpts=self.iku_kpoints
+
+        if units.lower()=='iku':
+            return kpts
+        elif units.lower()=='red':
+            red_kpts=np.array([ k/self.alat for k in kpts ])
+            return car_red(red_kpts,self.rlat)
+        elif units.lower()=='car':
+            return np.array([ k/self.alat for k in kpts ])
+        else:
+            raise Exception("Sorry, wrong k-points units, use: iku, red or car") 
+
+
   
     @property
     def sym_red(self):
@@ -192,135 +252,52 @@ class YamboLatticeDB(object):
             time_rev_list[i] = ( i >= self.nsym/(self.time_rev+1) )
         return time_rev_list
 
-    def expand_kpoints(self,verbose=0,expand_mode=1,atol=1.e-6):
+    @property
+    def nbandsv(self):
         """
+        number of occupied bands
+        """
+        if (self.spinor_components==2): return int(self.nelectrons)
+        else:                           return int(self.nelectrons/2)
+
+    def expand_kpoints(self,verbose=0,atol=1.e-6):
+        """
+        Wrapper for expand_kpoints in kpoints module
+
         Take a list of qpoints and symmetry operations and return the full brillouin zone
         with the corresponding index in the irreducible brillouin zone
-
-        :: expand_mode=0 : k' = S k
-        :: expand_mode=1:  k' = S.T k  [default, consistent with yambo]
         """
-
-        #check if the kpoints were already exapnded
-        kpoints_indexes  = []
-        kpoints_full     = []
-        symmetry_indexes = []
 
         # Store original kpoints in iku coordinates
         self.ibz_kpoints = self.iku_kpoints
 
-        #kpoints in the full brillouin zone organized per index
-        kpoints_full_i = {}
-
-        if expand_mode==0: sym_car_to_apply = self.sym_car
-        if expand_mode==1:
-            sym_car_to_apply = np.copy(self.sym_car)
-            sym_car_to_apply = np.transpose(self.sym_car, (0, 2, 1))
-
-
-        #expand using symmetries
-        for nk,k in enumerate(self.car_kpoints):
-            #if the index in not in the dicitonary add a list
-            if nk not in kpoints_full_i:
-                kpoints_full_i[nk] = []
-
-            for ns,sym in enumerate(sym_car_to_apply):
-
-                new_k = np.dot(sym,k)
-                #check if the point is inside the bounds
-                k_red = car_red([new_k],self.rlat)[0]
-                k_red[np.abs(k_red) < atol] = 0. # Set to zero values < atol to avoid mistakes
-                k_bz = (k_red+atol)%1
-
-                #if the vector is not in the list of this index add it
-                if not vec_in_list(k_bz,kpoints_full_i[nk],atol=atol):
-                    kpoints_full_i[nk].append(k_bz)
-                    kpoints_full.append(new_k)
-                    kpoints_indexes.append(nk)
-                    symmetry_indexes.append(ns)
-                    continue
-
-        #calculate the weights of each of the kpoints in the irreducible brillouin zone
-        nkpoints_full = len(kpoints_full)
-        weights = np.zeros([nkpoints_full])
-        for nk in kpoints_full_i:
-            weights[nk] = float(len(kpoints_full_i[nk]))/nkpoints_full
+        weights, BZ_to_IBZ_indexes, symmetry_indexes, kpoints_full = expand_kpoints(self.car_kpoints,self.sym_car,self.rlat,atol=atol)
 
         if verbose: print("%d kpoints expanded to %d"%(len(self.car_kpoints),len(kpoints_full)))
 
         #set the variables
-        self.weights_ibz      = np.array(weights)
-        self.kpoints_indexes  = np.array(kpoints_indexes)
-        self.symmetry_indexes = np.array(symmetry_indexes)
+        self.weights_ibz      = weights
+        self.symmetry_indexes = symmetry_indexes
         self.iku_kpoints      = [k*self.alat for k in kpoints_full]
-
-    def get_path(self,path,debug=False):
-        """
-        Obtain a list of indexes and kpoints that belong to the regular mesh
-        """
-        if isinstance(path,Path):
-            path = path.get_klist()
-
-        #points in cartesian coordinates
-        path_car = red_car(path, self.rlat)
-
-        #find the points along the high symmetry lines
-        distance = 0
-        bands_kpoints = []
-        bands_indexes = []
-
-        #for all the paths
-        for k in range(len(path)-1):
-
-            # store here all the points in the path
-            # key:   has the coordinates of the kpoint rounded to 4 decimal places
-            # value: index of the kpoint
-            #        distance to the starting kpoint
-            #        the kpoint cordinate
-            kpoints_in_path = {}
-
-            start_kpt = path_car[k]   #start point of the path
-            end_kpt   = path_car[k+1] #end point of the path
-
-            #generate repetitions of the brillouin zone
-            for x,y,z in product(list(range(-1,2)),list(range(-1,2)),list(range(1))):
-
-                #shift the brillouin zone
-                shift = red_car([np.array([x,y,z])],self.rlat)[0]
-
-                #iterate over all the kpoints
-                for index, kpt in enumerate(self.car_kpoints):
-
-                    kpt_shift = kpt+shift #shift the kpoint
-
-                    #if the point is collinear we add it
-                    if isbetween(start_kpt,end_kpt,kpt_shift):
-                        key = tuple([round(kpt,4) for kpt in kpt_shift])
-                        value = [ index, np.linalg.norm(start_kpt-kpt_shift), kpt_shift ]
-                        kpoints_in_path[key] = value
-
-            #sort the points acoording to distance to the start of the path
-            kpoints_in_path = sorted(list(kpoints_in_path.values()),key=lambda i: i[1])
-
-            #for all the kpoints in the path
-            for index, disp, kpt in kpoints_in_path:
-                bands_kpoints.append( kpt )
-                bands_indexes.append( index )
-                if debug: print(("%12.8lf "*3)%tuple(kpt), index)
-
-        self.bands_kpoints = bands_kpoints
-        self.bands_indexes = bands_indexes
-        self.bands_highsym_qpts = path_car
-
-        return bands_kpoints, bands_indexes, path_car
+        # BZ_to_IBZ_indexes[ik_bz] = ik_ibz in the original unexpanded list
+        self.BZ_to_IBZ_indexes = BZ_to_IBZ_indexes # for clarity for users
+        self.kpoints_indexes   = BZ_to_IBZ_indexes # for compatibility
+        # IBZ_to_BZ_indexes[ik_ibz] = {ik_bz} in the star (first element is identity)
+        self.IBZ_to_BZ_indexes = {}
+        for ibz_index in np.unique(BZ_to_IBZ_indexes):
+            self.IBZ_to_BZ_indexes[ibz_index] = np.where(BZ_to_IBZ_indexes == ibz_index)[0]
+        kmap = np.zeros((self.nkpoints, 2), dtype=int)
+        kmap[:, 0] = self.kpoints_indexes
+        kmap[:, 1] = self.symmetry_indexes
+        self.kmap  = kmap
 
     def get_units_info(self):
 
         info_string = \
-        "          Yambo cartesian units [cc in yambo]: \n\
+        "          bohr^-1 | Yambo cartesian units [cc] in yambo: \n\
                 ::   self.car_kpoints*2.*pi\n\
          \n\
-          QE cartesian unists [cart. coord. in units 2pi/alat in QE: \n\
+          QE cartesian units [cart. coord. in units 2pi/alat] in QE: \n\
                 ::   self.car_kpoints*self.alat[0]\n\
          \n\
           Internal yambo units [iku]: \n\
@@ -338,4 +315,7 @@ class YamboLatticeDB(object):
         app("atom positions:")
         for an, pos in zip(self.atomic_numbers, self.red_atomic_positions):
             app( "%3d " % an + ("%12.8lf " * 3) % tuple(pos) )
+        if self.ibz_nkpoints!=self.nkpoints: app(f"{self.ibz_nkpoints} kpoints expanded to {self.nkpoints}")
+        else: app(f"{self.nkpoints} kpoints in the IBZ")
+        app(f"Time-reversal symmetry: {bool(self.time_rev)}")
         return "\n".join(lines)

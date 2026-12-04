@@ -7,11 +7,11 @@ from __future__ import print_function, division
 import os
 import json
 import re
-from itertools import product
 import numpy as np
+import matplotlib.pyplot as plt
 from yambopy.plot.bandstructure import YambopyBandStructure
+from yambopy.kpoints import get_path
 from yambopy.tools.duck import isstring
-from yambopy.lattice import red_car, rec_lat, expand_kpts, isbetween
 from yambopy.io.inputfile import YamboIn
 from yambopy.dbs.latticedb import YamboLatticeDB
 from yambopy.plot.plotting import add_fig_kwargs
@@ -186,7 +186,7 @@ class YamboAnalyser():
                 #get data from json file
                 jsonfile = list(self.jsonfiles.values())[0]
                 lat = YamboLatticeDB.from_dict(jsonfile['lattice'])
-                kpoints, bands_indexes, path_car = lat.get_path(path_kpoints)  
+                kpoints, bands_indexes, path_car = get_path(lat.car_kpoints,lat.rlat,None,path_kpoints)  
                 bands_e0 = bands_e0[bands_indexes]
                 bands_e  = bands_e[bands_indexes] 
 
@@ -223,7 +223,7 @@ class YamboAnalyser():
         #plot the bands
         return gw_bands.plot(show=False)
 
-    def plot_bse(self,tags,cols=(2,),ax=None,png_file=False):
+    def plot_bse(self,tags,cols=(2,),ax=None,png_file=False, **kwargs):
         """
         Use this function to plot the absorption spectrum calculated using the BSE
         cols: a list of indexes to select which columns from the file to plot
@@ -254,6 +254,9 @@ class YamboAnalyser():
         colors = self.get_colors(tags)
 
         n=0
+        x_key = kwargs.pop('x_key','E/ev[1]')
+        y_key = kwargs.pop('y_key','EPS-Im[2]')
+
         for k in sorted(self.jsonfiles.keys()):
             for filename in list(self.jsonfiles[k]["files"].keys()):
                 if all(i in filename for i in tags):
@@ -267,8 +270,8 @@ class YamboAnalyser():
                     for col in cols:
                         #x = data[:,0]
                         #y = data[:,col-1]
-                        x = data['E/ev[1]']
-                        y = data['EPS-Im[2]']
+                        x = data[x_key]
+                        y = data[y_key]
                         label = filename.split('/')[-1]+" col=%d"%col
                         # Should we clean the label?
                         label=label.replace('.eps_q1_haydock_bse','')
@@ -276,8 +279,8 @@ class YamboAnalyser():
                         ax.plot(x,y,label=label,color=color)
                         plot = True
         if plot:
-            ax.set_ylabel('Im$[\\chi(\omega)]$')
-            ax.set_xlabel('$\omega$ (eV)')
+            ax.set_ylabel(r'Im$[\\chi(\omega)]$')
+            ax.set_xlabel(r'$\omega$ (eV)')
 
             ax.legend(frameon=False,loc=1)
             if standalone: plt.show()

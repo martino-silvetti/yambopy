@@ -64,6 +64,24 @@ in the end you should have a folder structure similar to this one (in this examp
  
 The SAVE directory is used as default. Yambo job name specification through the -J flag may be used, in this case it has to be assigned tho the argument yamboJobName
 
+Typical python example to use this class:
+
+UcLatticePath = "../../my_unit_cell_calculation/uc.scf.save" 
+UcScreeningPath = "../../my_unit_cell_calculation/uc.scf.save"  
+ScLatticePath = "." 
+ScScreeningPath = "."  
+UcRotatedXOutPath = "../../my_unit_cell_calculation/rotate" 		# if symmetries have been used for the unit cell, build the full unit cell screening database and use this 
+ScRotatedXOutPath = "./rotate" 		# dummy database, if symmetries have been used for the supercell, build the full supercell screening database and use this
+NewScRotatedXOutPath = "./remapped" 	# output! remapped screening database
+UcLattDB ="ns.db1",		# default name of the unit cell lattice database
+UcEm1sDB = "ndb.em1s" , # default name of the unit cell 
+ScLattDB = "ns.db1" ,
+ScEm1sDB = "ndb.em1s", 
+ExpandUc=False, 
+ExpandSc=False
+
+
+remapping = fold_vX(UcLatticePath,UcScreeningPath,ScLatticePath,ScScreeningPath,UcRotatedXOutPath,ScRotatedXOutPath,NewScRotatedXOutPath)
  
 """
 
@@ -630,70 +648,114 @@ class fold_vX():
       return Maximumg
 
   def CompareX(self, FragmentIndex, OriginalX, ExpandedX) :
+
       ShapeOriginal = OriginalX.shape
       ShapeExpanded = ExpandedX.shape
       if ShapeOriginal != ShapeExpanded : raise("G grids for the original and expanded X not compatible. Comparison impossible")
 
 #      ConvgMax = self.FindRemappedGMax(FragmentIndex, OriginalX, ExpandedX)
-      
-      
+
+#      IMAGINARY PART 
+
+#      get imaginary parts extremal values for colorbar
+#      please keep commented as in the supercell calculation X(G,G') is suppressed w.r.t. the remapped one
+#      MinImag = min(np.min(OriginalX.imag),np.min(ExpandedX.imag))
+#      MaxImag = max(np.max(OriginalX.imag),np.max(ExpandedX.imag))
+      """
+      plt.figure(figsize=(7,7))     
+      ImagExpandedX = plt.imshow( ExpandedX[FragmentIndex].imag , cmap='viridis' )#, vmin = MinImag ,  vmax = MaxImag)
+      plt.title("Imaginary part of expanded $\chi$ at Q = {}".format(FragmentIndex))
+      plt.colorbar()
+#      plt.xlim(0,ConvgMax)
+#      plt.ylim(0,ConvgMax)
+      plt.show()
+
+      plt.figure(figsize=(7,7))     
+      ImagExpandedX = plt.imshow( OriginalX[FragmentIndex].imag , cmap='viridis' )#, vmin = MinImag ,  vmax = MaxImag)
+      plt.title("Imaginary part of original $\chi$ at Q = {}".format(FragmentIndex))
+      plt.colorbar()
+#      plt.xlim(0,ConvgMax)
+#      plt.ylim(0,ConvgMax)
+      plt.show()
+
+      plt.figure(figsize=(7,7))     
+      ImagDiffX = plt.imshow( abs(OriginalX[FragmentIndex].imag-ExpandedX[FragmentIndex].iamg) , cmap='viridis' )#, vmin = MinImag ,  vmax = MaxImag)
+      plt.title("Difference between original and expanded Re$\chi$ at Q = {}".format(FragmentIndex))
+      plt.colorbar()
+#      plt.xlim(0,ConvgMax)
+#      plt.ylim(0,ConvgMax)
+      plt.show()
+      """
+
+
+
+      fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+
+      # Expanded ImX 
+      ImagExpandedX = axes[0].imshow(ExpandedX[FragmentIndex].imag, cmap='viridis')
+      axes[0].set_title(r"Remapped Im$\chi$ at Q = {}".format(FragmentIndex))
+      plt.colorbar(ImagExpandedX, ax=axes[0])
+
+      # Original ImX
+      ImagOriginalX = axes[1].imshow(OriginalX[FragmentIndex].imag, cmap='viridis')
+      axes[1].set_title(r"Original Im$\chi$ at Q = {}".format(FragmentIndex))
+      plt.colorbar(ImagOriginalX, ax=axes[1])
+
+      # difference between the two ImX
+      ImagDiffX = axes[2].imshow(abs(OriginalX[FragmentIndex].imag - ExpandedX[FragmentIndex].imag), cmap='viridis')
+      axes[2].set_title("Difference original and expanded \n Im$\chi$ at Q = {}".format(FragmentIndex))
+      plt.colorbar(ImagDiffX, ax=axes[2])
+
+      plt.tight_layout()
+      plt.show()
+
+
+      fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+
+      # Expanded ReX
+      RealExpandedX = axes[0].imshow(ExpandedX[FragmentIndex].real, cmap='viridis')
+      axes[0].set_title(r"Remapped Re$\chi$ at Q = {}".format(FragmentIndex))
+      plt.colorbar(RealExpandedX, ax=axes[0])
+
+      # Original ReX
+      RealOriginalX = axes[1].imshow(OriginalX[FragmentIndex].real, cmap='viridis')
+      axes[1].set_title(r"Original Re$\chi$ at Q = {}".format(FragmentIndex))
+      plt.colorbar(RealOriginalX, ax=axes[1])
+
+      # difference between the two ReX
+      RealDiffX = axes[2].imshow(abs(OriginalX[FragmentIndex].real - ExpandedX[FragmentIndex].real), cmap='viridis')
+      axes[2].set_title("Difference original and expanded \n Re$\chi$ at Q = {}".format(FragmentIndex))
+      plt.colorbar(RealDiffX, ax=axes[2])
+
+      plt.tight_layout()
+      plt.show()
+
+
+      """
       #get real parts extremal values for colorbar
       MinReal = min(np.min(OriginalX.real),np.min(ExpandedX.real))
       MaxReal = max(np.max(OriginalX.real),np.max(ExpandedX.real))
       
-      #get imaginary parts extremal values for colorbar
-      MinImag = min(np.min(OriginalX.imag),np.min(ExpandedX.imag))
-      MaxImag = max(np.max(OriginalX.imag),np.max(ExpandedX.imag))
 
       plt.figure(figsize=(7,7))     
       RealExpandedX = plt.imshow( ExpandedX[FragmentIndex].real , cmap='viridis', vmin = MinReal ,  vmax = MaxReal) 
-      plt.title("Real part of expanded X at Q = {}".format(FragmentIndex))
+      plt.title("Real part of expanded $\chi$ at Q = {}".format(FragmentIndex))
       plt.colorbar()
 #      plt.xlim(0,ConvgMax)
 #      plt.ylim(0,ConvgMax)
       plt.show()
       
       
-      plt.figure(figsize=(7,7))     
-      ImagExpandedX = plt.imshow( ExpandedX[FragmentIndex].imag , cmap='viridis' , vmin = MinImag ,  vmax = MaxImag)
-      plt.title("Imaginary part of expanded X at Q = {}".format(FragmentIndex))
-      plt.colorbar()
-#      plt.xlim(0,ConvgMax)
-#      plt.ylim(0,ConvgMax)
-      plt.show()
 
       plt.figure(figsize=(7,7))     
       RealExpandedX = plt.imshow( OriginalX[FragmentIndex].real , cmap='viridis', vmin = MinReal ,  vmax = MaxReal) 
-      plt.title("Real part of original X at Q = {}".format(FragmentIndex))
+      plt.title("Real part of original $\chi$ at Q = {}".format(FragmentIndex))
       plt.colorbar()
 #      plt.xlim(0,ConvgMax)
 #      plt.ylim(0,ConvgMax)
       plt.show()
       
-      plt.figure(figsize=(7,7))     
-      ImagExpandedX = plt.imshow( OriginalX[FragmentIndex].imag , cmap='viridis' , vmin = MinImag ,  vmax = MaxImag)
-      plt.title("Imaginary part of original X at Q = {}".format(FragmentIndex))
-      plt.colorbar()
-#      plt.xlim(0,ConvgMax)
-#      plt.ylim(0,ConvgMax)
-      plt.show()
-
-      plt.figure(figsize=(7,7))     
-      ImagDiffX = plt.imshow( abs(OriginalX[FragmentIndex].real-ExpandedX[FragmentIndex].real) , cmap='viridis' , vmin = MinImag ,  vmax = MaxImag)
-      plt.title("Difference between original and expanded ReX at Q = {}".format(FragmentIndex))
-      plt.colorbar()
-#      plt.xlim(0,ConvgMax)
-#      plt.ylim(0,ConvgMax)
-      plt.show()
-
-      plt.figure(figsize=(7,7))     
-      ImagDiffX = plt.imshow( abs(OriginalX[FragmentIndex].imag-ExpandedX[FragmentIndex].imag) , cmap='viridis' , vmin = MinImag ,  vmax = MaxImag)
-      plt.title("Difference between original and expanded ImX at Q = {}".format(FragmentIndex))
-      plt.colorbar()
-#      plt.xlim(0,ConvgMax)
-#      plt.ylim(0,ConvgMax)
-      plt.show()
-      
+      """
       return
 
 

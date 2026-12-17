@@ -10,12 +10,84 @@ import bisect
 import time
 from netCDF4 import Dataset
 
-#Re-implement Paleari's algorithm to fold the static screening of the primitive cell to the smaller supercell 1BZ'
-# WARNING: Please use cartesian coordinates
+"""
+This yambopy class re-implements Fulvio Paleari's algorithm to fold the static screening of the primitive cell to the smaller supercell 1BZ'
+WARNING: Please use cartesian coordinates
+
+Quick instructions:
+1)run a unit cell calculation, compute the static screening using yambo -X s
+2)run a supercell calculation, create a dummy database for the screening, use the same blocksize as in the unit cell
+3)run this script in the QE .save folder of your supercell calculation, beside the SAVE folder 
+
+in the end you should have a folder structure similar to this one (in this example GW quasiparticle correction has been skipped):
+
+├── my_unit_cell_calculation
+│   ├── uc.scf.pwi
+│   ├── uc.scf.pwo
+│   ├── uc.scf.xml
+│   └── uc.scf.save
+|        ├── several QE files (pseudopot .UPF, charge density .xml and wfc .hdf5 files)
+|        ├── yambo_init.in
+|        ├── yambo_static_screening.in
+|        ├── yambo_bse.in
+|        ├── ... other yambo log, output and report files
+|        └── SAVE
+│           ├── ndb.dipoles
+│           ├── ndb.em1s
+│           ├── ndb.em1s_fragment_1
+│           ├── ndb.em1s_fragment_2
+│           ├── ndb.em1s_fragment_...
+│           ├── ndb.gops
+│           ├── ndb.kindx
+│           └── ... other databases
+└── my_supercell_calculation
+    ├── sc.scf.pwi
+    ├── sc.scf.pwo
+    ├── sc.scf.xml
+    └── sc.scf.save
+        ├── several QE files (pseudopot .UPF, charge density .xml and wfc .hdf5 files)
+        ├── yambo_init.in
+        ├── yambo_static_screening.in
+        ├── yambo_bse.in
+        ├── ... other yambo log, output and report files
+        ├── SAVE
+        │   ├── ndb.dipoles
+        │   ├── ndb.em1s
+        │   ├── ndb.em1s_fragment_1
+        │   ├── ndb.gops
+        │   ├── ndb.kindx
+        │   ├── ... other databases
+        ├── remapped
+        │   ├── ndb.em1s
+        │   └── ndb.em1s_fragment_1
+        └──── remap.py
+ 
+The SAVE directory is used as default. Yambo job name specification through the -J flag may be used, in this case it has to be assigned tho the argument yamboJobName
+
+ 
+"""
+
 
 class fold_vX():
 
-  def __init__(self, UcLatticePath, UcScreeningPath, ScLatticePath, ScScreeningPath, UcRotatedXOutPath, ScRotatedXOutPath, NewScRotatedXOutPath, UcLattDB ="ns.db1",UcEm1sDB = "ndb.em1s" ,ScLattDB = "ns.db1" ,ScEm1sDB = "ndb.em1s", ExpandUc=True, ExpandSc=False):
+  def __init__(self, 
+           UcLatticePath, 			# path to the lattice database of the unit cell to be remapped, use QE .save paths
+           UcScreeningPath, 		# path to the screening database of the unit cell to be remapped, use QE .save paths
+           ScLatticePath, 			# path to the lattice database of the supercell, use QE .save paths
+           ScScreeningPath, 		# path to the screening database of the supercell, use QE .save paths
+           UcRotatedXOutPath, 		# if symmetries have been used for the unit cell, build the full unit cell screening database and use this 
+           ScRotatedXOutPath, 		# if symmetries have been used for the supercell, build the full supercell screening database and put it in this directory
+           NewScRotatedXOutPath, 	# output! remapped screening database
+           UcLattDB ="ns.db1", 		# default name of the unit cell lattice database
+           UcEm1sDB = "ndb.em1s" , 	# default name of the unit cell static screening database 
+           ScLattDB = "ns.db1" , 	# default name of the supercell lattice database
+           ScEm1sDB = "ndb.em1s",	# default name of the supercell static screening database
+           yamboJobName = 'SAVE' ,
+           ExpandUc=False, # default setting: assume that symmetries have been used in unit cell and expansion is needed
+           ExpandSc=False # default setting: assume that symmetries have not been used in supercell and expansion is needed
+      ):
+
+
  
       #CREATE THE DIRECTORY WHERE TO PUT THE ROTATED X FOR em1s_rotate IF NEEDED
       print(os.path.isdir(ScRotatedXOutPath))
@@ -29,19 +101,21 @@ class fold_vX():
       
       #READ YAMBO DATABASES
       #read uc lattice points and screening database
-      UcLattice = YamboLatticeDB.from_db_file(filename = UcLatticePath+UcLattDB, Expand=True)
-      UcStatScreen = YamboStaticScreeningDB(save = UcLatticePath, em1s = UcScreeningPath )
+      UcLattice = YamboLatticeDB.from_db_file(filename = UcLatticePath  + "/"+ yamboJobName+ "/"+ UcLattDB, Expand=ExpandUc)
+      UcStatScreen = YamboStaticScreeningDB(save = UcLatticePath + "/"+ yamboJobName , em1s = UcScreeningPath + "/" + yamboJobName )
       
       self.UcLattice = UcLattice
       self.UcStatScreen = UcStatScreen
-      
+
       #read sc lattice points and screening database. Do not care if Sc computation is converged or correct. We just need the correct set of q points and g vectors
-      ScLattice = YamboLatticeDB.from_db_file(filename = ScLatticePath+ScLattDB, Expand=True)
-      ScStatScreen = YamboStaticScreeningDB(save = ScLatticePath, em1s = ScScreeningPath )
+      ScLattice = YamboLatticeDB.from_db_file(filename = ScLatticePath + "/" + yamboJobName+ "/" + ScLattDB, Expand=ExpandSc)
+      ScStatScreen = YamboStaticScreeningDB(save = ScLatticePath + "/" + yamboJobName , em1s = ScScreeningPath + "/" + yamboJobName )
 
       self.ScLattice = ScLattice
       self.ScStatScreen = ScStatScreen
-      
+
+
+
 
       # if screening databases are not already expanded from IBZ to the full 1BZ make the rotation
       print("Expand unit cell Q points")
@@ -87,7 +161,7 @@ class fold_vX():
       if ExpandUc == True :   #if Uc calculation is with symmetries use the Q point list after rotation
           self.Qpts = UcFull1BZStaticScreening.qpoints   # in cartesian coordinates
       elif ExpandUc == False:  #if Uc calculation is without symmetries use the Q point list read from lattice database
-          self.qpts = UcFull1BZStaticScreening.car_qpoints
+          self.Qpts = UcFull1BZStaticScreening.car_qpoints
       self.NQpts = UcFull1BZStaticScreening.nqpoints
       self.UcX = UcFull1BZStaticScreening.X
       # At this point I have X_{G,G'}(Q) for the Uc with a database fragment for each Q
@@ -234,9 +308,9 @@ class fold_vX():
       # the netCDF database save procedure. Maybe the NetCDF saving procedure in the class em1sdb is safer, so I suggest to use a 
       # no symmetry calculation
 
-
+      print(ScScreeningPath+"/SAVE")
       if ExpandSc == False :
-          Db2BeOverWritten = ScScreeningPath
+          Db2BeOverWritten = ScScreeningPath + "/SAVE"  
       elif ExpandSc == True :
           Db2BeOverWritten = ScRotatedXOutPath
           
@@ -276,7 +350,8 @@ class fold_vX():
   def CheckStop(self,X,ScLatticePath , ConversionMap, indexq):
               
       DbName = "ndb.gops"
-      nc = Dataset(ScLatticePath+DbName,"r")
+      print("ndb.gops path : " + ScLatticePath + "/SAVE/" + DbName)
+      nc = Dataset(ScLatticePath + "/SAVE/" + DbName,"r")
 #      print("Shell in use ")
 #      print(nc.variables["ng_in_shell"][:])
 #      print("Energy of shells")
@@ -307,7 +382,7 @@ class fold_vX():
   def RemapX(self, IndexMap, g_QMap, UcX):
       
       # allocate complex X 
-#⎄      ExpandedX = np.zeros([self.Nqpts,self.Ngvectors,self.Ngvectors],dtype=np.complex64) # shape: (number of q, number of g, number of g)
+#      ExpandedX = np.zeros([self.Nqpts,self.Ngvectors,self.Ngvectors],dtype=np.complex64) # shape: (number of q, number of g, number of g)
       ExpandedX = np.full((self.Nqpts,self.Ngvectors,self.Ngvectors),-10-10j) # shape: (number of q, number of g, number of g)
 
       # for each Q,q in the clean list associate the g_Q with the corresponding G,g pairs from Getg_QScEm1sDB
@@ -624,15 +699,28 @@ class fold_vX():
 
 
   def SaveNewXDB(self,InputX, Db2BeOverWritten , OutputPath) :
+        print("saving new database")
+        print("database to be overwritten : " + Db2BeOverWritten)
+        print("output path : " + OutputPath)
+
         """
         Save the database, constructed from saveDBS in em1sdb
         """
-        if os.path.isdir(OutputPath): shutil.rmtree(OutputPath)
+
+
+        #if the folder for the remapped database is already present from a previous computation, remove it and make a new one
+        if os.path.isdir(OutputPath): 
+           shutil.rmtree(OutputPath)
         os.mkdir(OutputPath)
+
+
+
         # recast X in array of X[q] of the different q
 #       self.new_x = np.array([ self.X[q] for q in range(self.sqq) if self.in_sIBZ[q]==1 ])     
 #        NewX = np.array([ InputX[q] for q in range(self.Nqpts) if self.in_sIBZ[q]==1 ])
 
+
+		#copy the dummy database into the remapped folder
         # copy ndb.em1s
         shutil.copyfile("%s/%s"%(Db2BeOverWritten,self.ScEm1sDB),"%s/%s"%(OutputPath,self.ScEm1sDB))
         # copy em1s fragments, one per q point
